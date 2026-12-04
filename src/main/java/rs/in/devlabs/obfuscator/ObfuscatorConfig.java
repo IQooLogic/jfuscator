@@ -1,63 +1,57 @@
 package rs.in.devlabs.obfuscator;
 
 /**
- * Configuration class for the Obfuscator.
+ * Immutable configuration for an {@link Obfuscator}: salt length, separator and
+ * key derivation function. Build it with {@link #builder()}.
+ * The configuration does not hold the secret; pass the secret to the
+ * {@link Obfuscator} constructor or to {@link Obfuscator#newWithKey(byte[], ObfuscatorConfig)}.
  */
-public class ObfuscatorConfig {
-    private final byte[] passphrase;
-    private Integer saltLength;
-    private String separator;
+public final class ObfuscatorConfig {
 
     /**
-     * Creates a new configuration with default values.
-     *
-     * @param passphrase The passphrase used for obfuscation
+     * The characters that can occur in encoded fields. A separator must not contain any of them.
      */
-    public ObfuscatorConfig(byte[] passphrase) {
-        this.passphrase = passphrase;
-        this.saltLength = Obfuscator.DEFAULT_SALT_LENGTH;
-        this.separator = Obfuscator.DEFAULT_SEPARATOR;
+    public static final String SEPARATOR_FORBIDDEN_CHARS =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=,-";
+
+    private final int saltLength;
+    private final String separator;
+    private final KdfParams kdf;
+    private final boolean kdfOptionSet;
+
+    private ObfuscatorConfig(Builder builder) {
+        this.saltLength = builder.saltLength;
+        this.separator = builder.separator;
+        this.kdf = builder.kdf;
+        this.kdfOptionSet = builder.kdfOptionSet;
     }
 
     /**
-     * Creates a builder for this configuration.
+     * Returns the default configuration: 16-byte salt, separator {@code $},
+     * Argon2id with 64 MiB, 3 passes and 4 threads.
      *
-     * @param passphrase The passphrase used for obfuscation
+     * @return The default configuration
+     */
+    public static ObfuscatorConfig defaults() {
+        return builder().build();
+    }
+
+    /**
+     * Creates a builder that starts from the default configuration.
+     *
      * @return The builder
      */
-    public static Builder builder(byte[] passphrase) {
-        return new Builder(passphrase);
+    public static Builder builder() {
+        return new Builder();
     }
 
     /**
-     * Gets the passphrase.
-     *
-     * @return The passphrase
-     */
-    public byte[] getPassphrase() {
-        return passphrase;
-    }
-
-    /**
-     * Gets the salt length.
+     * Gets the salt length in bytes.
      *
      * @return The salt length
      */
-    public Integer getSaltLength() {
+    public int getSaltLength() {
         return saltLength;
-    }
-
-    /**
-     * Sets the salt length.
-     *
-     * @param saltLength The salt length
-     * @throws IllegalArgumentException if salt length is less than or equal to 0
-     */
-    public void setSaltLength(Integer saltLength) {
-        if (saltLength != null && saltLength <= 0) {
-            throw new IllegalArgumentException("Salt length must be greater than 0");
-        }
-        this.saltLength = saltLength;
     }
 
     /**
@@ -70,53 +64,114 @@ public class ObfuscatorConfig {
     }
 
     /**
-     * Sets the separator.
+     * Gets the KDF field that new strings get, for example {@code argon2id,m=65536,t=3,p=4}.
+     * In key mode the KDF is always {@code hkdf-sha256}, whatever this returns.
      *
-     * @param separator The separator
+     * @return The canonical KDF field
      */
-    public void setSeparator(String separator) {
-        this.separator = separator;
+    public String getKdf() {
+        return kdf.encode();
+    }
+
+    KdfParams kdfParams() {
+        return kdf;
+    }
+
+    boolean isKdfOptionSet() {
+        return kdfOptionSet;
     }
 
     /**
-     * Builder class for ObfuscatorConfig.
+     * Builder for {@link ObfuscatorConfig}. {@link #build()} checks every value
+     * and throws {@link IllegalArgumentException} for an invalid one.
      */
-    public static class Builder {
-        private final ObfuscatorConfig config;
+    public static final class Builder {
+        private int saltLength = Obfuscator.DEFAULT_SALT_LENGTH;
+        private String separator = Obfuscator.DEFAULT_SEPARATOR;
+        private KdfParams kdf = KdfParams.defaultArgon2id();
+        private boolean kdfOptionSet;
 
-        private Builder(byte[] passphrase) {
-            this.config = new ObfuscatorConfig(passphrase);
+        private Builder() {
         }
 
         /**
-         * Sets the salt length.
+         * Sets the salt length in bytes (16 to 255, default 16).
          *
          * @param saltLength The salt length
          * @return The builder
          */
         public Builder withSaltLength(int saltLength) {
-            config.setSaltLength(saltLength);
+            this.saltLength = saltLength;
             return this;
         }
 
         /**
-         * Sets the separator.
+         * Sets the separator (default {@code $}). It must not be empty and must not
+         * contain a character of {@link #SEPARATOR_FORBIDDEN_CHARS}.
          *
          * @param separator The separator
          * @return The builder
          */
         public Builder withSeparator(String separator) {
-            config.setSeparator(separator);
+            this.separator = separator;
             return this;
         }
 
         /**
-         * Builds the configuration.
+         * Selects Argon2id with the given cost. This is the default KDF, with
+         * {@link Obfuscator#DEFAULT_ARGON2ID_MEMORY_KIB}, {@link Obfuscator#DEFAULT_ARGON2ID_PASSES}
+         * and {@link Obfuscator#DEFAULT_ARGON2ID_THREADS}. Passphrase mode only.
          *
-         * @return The built configuration
+         * @param memoryKiB Memory in KiB (19456 to 1048576)
+         * @param passes Number of passes (1 to 16)
+         * @param threads Number of lanes (1 to 16)
+         * @return The builder
+         */
+        public Builder withArgon2id(int memoryKiB, int passes, int threads) {
+            this.kdf = KdfParams.argon2id(memoryKiB, passes, threads);
+            this.kdfOptionSet = true;
+            return this;
+        }
+
+        /**
+         * Selects PBKDF2-HMAC-SHA256. Use it where FIPS 140-3 approved algorithms
+         * are required; otherwise prefer the Argon2id default. Passphrase mode only.
+         *
+         * @param iterations Number of iterations (600000 to 10000000)
+         * @return The builder
+         */
+        public Builder withPBKDF2(int iterations) {
+            this.kdf = KdfParams.pbkdf2(iterations);
+            this.kdfOptionSet = true;
+            return this;
+        }
+
+        /**
+         * Checks the values and builds the configuration.
+         *
+         * @return The configuration
+         * @throws IllegalArgumentException if a value is invalid
          */
         public ObfuscatorConfig build() {
-            return config;
+            if (separator == null || separator.isEmpty()) {
+                throw new IllegalArgumentException("invalid configuration: separator must not be empty");
+            }
+            for (int i = 0; i < separator.length(); i++) {
+                if (SEPARATOR_FORBIDDEN_CHARS.indexOf(separator.charAt(i)) >= 0) {
+                    throw new IllegalArgumentException("invalid configuration: separator \"" + separator
+                            + "\" contains a character used in encoded fields (" + SEPARATOR_FORBIDDEN_CHARS + ")");
+                }
+            }
+            if (saltLength < Obfuscator.MIN_SALT_LENGTH || saltLength > Obfuscator.MAX_SALT_LENGTH) {
+                throw new IllegalArgumentException("invalid configuration: salt length " + saltLength
+                        + " not in [" + Obfuscator.MIN_SALT_LENGTH + ", " + Obfuscator.MAX_SALT_LENGTH + "]");
+            }
+            try {
+                kdf.validate();
+            } catch (ObfuscatorException e) {
+                throw new IllegalArgumentException("invalid configuration: " + e.getMessage(), e);
+            }
+            return new ObfuscatorConfig(this);
         }
     }
 }
