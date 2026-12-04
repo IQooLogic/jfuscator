@@ -141,7 +141,9 @@ if (obfuscator.needsUpgrade(stored)) {
 * The passphrase is used as raw bytes. jfuscator 1.x converted it through `String`, so `o1` strings made with a passphrase that is not valid UTF-8 do not decrypt.
 
 ## Requirements
-- Java 8 or higher
+- Java 8 or higher at runtime.
+- To build: a JDK that supports `--release 8`. The build compiles with `--release 8`, so the classes run on Java 8 and the compiler rejects APIs that Java 8 does not have. The build is tested on JDK 21, 25, 26, 27 and 28 (early access).
+- javac prints "source value 8 is obsolete and will be removed in a future release" (on JDK 21 to 28). When a JDK drops release 8, build with an older JDK.
 
 ## License
 The obfuscator package is licensed under the MIT license.
